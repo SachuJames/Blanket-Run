@@ -1,0 +1,77 @@
+Blanket Run, Winter Hacks (WeMakeDevs AWS) submission
+Sachu James, built 20 Dec 2026
+Repo: https://github.com/SachuJames/Blanket-Run
+Demo video: demo.mp4 in this repo (1 min 56 sec, under the 3 minute limit)
+
+The problem
+Donated blankets sit at collection points. Shelters post what they need.
+Volunteers claim a bundle and deliver it. The hard part is not the list,
+it is the race: two volunteers tap Claim on the same bundle at the same
+second, on flaky winter-night networks, and retry when the request
+times out. A blanket promised to two shelters helps neither.
+
+What I built
+One working claim flow, cut deliberately small:
+- A board showing collection points with blanket stock, shelter needs,
+  and bundles waiting to be claimed (seed data: Kochi, Ernakulam,
+  Thrissur, illustrative only, no real shelter data).
+- Claim pickup for a bundle, plus a Race demo button where 20
+  volunteers claim bundle b1 at the same instant.
+- An API: GET /api/state, POST /api/claims, POST /api/needs,
+  POST /api/reset.
+- No auth, no maps, no notifications. One flow that works beats five
+  almost-features.
+
+The core proof
+- Simultaneous claims on one bundle: exactly one succeeds (201),
+  the rest get 409 already claimed.
+- Stock is decremented exactly once and never goes negative,
+  enforced by a conditional update (stock >= qty) with a database
+  check constraint as backstop.
+- Idempotent retry: the same idempotencyKey returns the original
+  claim (200, idempotentReplay: true), never a second claim or a
+  second decrement. A volunteer whose request times out can retry
+  safely.
+
+Verified, not just claimed
+Test suite, 4 tests, all passing locally before submission:
+- test_race_exactly_one_wins: 50 threads claim bundle b1 at once.
+  Result: 1 winner (201), 49 conflicts (409), exactly 1 claim row,
+  stock at Kochi Community Hall drops 40 to 30, once.
+- test_idempotent_retry: same key twice returns the same claim id.
+- test_stock_never_negative: an oversized bundle against drained
+  stock is rejected with 409, stock stays at or above zero.
+- test_unknown_bundle_404.
+A live 20-way parallel HTTP race through the Race demo button gives
+the same result: 1 winner, 19 already claimed, stock decremented once.
+
+How the atomicity works
+One transaction per claim: BEGIN IMMEDIATE serializes writers, then
+idempotency lookup, conditional stock decrement, conditional
+claimed_by IS NULL bundle update, claim insert, commit. Any failed
+condition rolls the whole thing back, so partial claims cannot exist.
+
+AWS architecture, honest status
+Designed for AWS and runnable anywhere: API Gateway (HTTP API) to
+Lambda (lambda_handler.py carries the same claim logic) to DynamoDB,
+where the transaction becomes TransactWriteItems with
+ConditionExpression: stock >= :qty AND attribute_not_exists(claimed_by),
+plus an idempotency item keyed by idempotencyKey. The front end is one
+static page, Amplify or S3 ready.
+Honest note: this is not yet deployed to AWS. No AWS credentials were
+used in this build session, so the demo runs locally with identical
+logic. The Lambda handler and the DynamoDB condition design are in the
+repo ready for deploy. I would rather state that plainly than fake a
+live URL.
+
+Run it (no dependencies, Python 3 standard library only)
+  python3 app.py
+  Open http://localhost:8000 and hit Race demo.
+  python3 -m unittest discover -s tests -v
+
+What is next
+Cognito volunteer login, SNS pickup reminders, DynamoDB table and
+Amplify deploy, then real collection point onboarding.
+
+One bundle, one volunteer, one shelter. No blanket promised twice,
+even when 50 people tap Claim at once.
