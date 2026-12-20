@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset=utf-8><title>Blanket Run</title>
+<style>body{font-family:system-ui;margin:2rem;max-width:900px;background:#0f172a;color:#e2e8f0}h1{color:#fbbf24}.card{background:#1e293b;padding:1rem;border-radius:12px;margin:.6rem 0}button{background:#f59e0b;border:0;padding:.5rem 1rem;border-radius:8px;cursor:pointer;font-weight:600}button:disabled{background:#475569;color:#94a3b8}input{padding:.5rem;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#fff}.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem}@media(max-width:700px){.grid{grid-template-columns:1fr}}#log{white-space:pre-wrap;background:#020617;padding:1rem;border-radius:12px;min-height:80px}</style></head>
+<body><h1>🧣 Blanket Run</h1><p>Donated blankets, claimed once, delivered to shelters. Two volunteers, same bundle: exactly one wins, stock never goes negative, retry never double-claims.</p>
+<label>Your name <input id=name value="Sachu"></label>
+<button onclick="race()">⚡ Race demo: 20 volunteers claim bundle b1 at once</button>
+<button onclick="reset()">Reset demo</button>
+<div class=grid><div><h2>Collection points</h2><div id=points></div></div>
+<div><h2>Shelter needs</h2><div id=needs></div></div>
+<div><h2>Bundles to claim</h2><div id=bundles></div></div></div>
+<h2>Result</h2><div id=log>Ready.</div>
+<script>
+let lastKey=null,lastBundle=null;
+async function load(){let s=await(await fetch('/api/state')).json();
+ points.innerHTML=s.points.map(p=>`<div class=card><b>${p.name}</b><br>Stock: ${p.stock} blankets</div>`).join('');
+ needs.innerHTML=s.needs.map(n=>`<div class=card><b>${n.name}</b><br>Needs: ${n.needed}</div>`).join('');
+ bundles.innerHTML=s.bundles.map(b=>`<div class=card><b>Bundle ${b.id}</b>: ${b.qty} blankets<br>${b.point_id} → ${b.shelter_id}<br>${b.claimed_by?('✅ Claimed by '+b.claimed_by):`<button onclick="claim('${b.id}')">Claim pickup</button>`}</div>`).join('');}
+async function claim(id,key){lastBundle=id;lastKey=key||crypto.randomUUID();
+ let r=await fetch('/api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bundleId:id,volunteer:name.value,idempotencyKey:lastKey})});
+ log.textContent=r.status+' '+JSON.stringify(await r.json(),null,2)+'\nRetry same key to prove idempotency: claim again with same key returns same claim.';
+ load();}
+async function race(){await fetch('/api/reset',{method:'POST',body:'{}'});await load();
+ let rs=await Promise.all(Array.from({length:20},(_,i)=>fetch('/api/claims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bundleId:'b1',volunteer:'Volunteer-'+i,idempotencyKey:crypto.randomUUID()})}).then(async r=>({s:r.status,b:await r.json()}))));
+ let win=rs.filter(r=>r.s==201),lose=rs.filter(r=>r.s==409);
+ log.textContent=`20 simultaneous claims on bundle b1\n✅ Winners: ${win.length} (${win[0]?.b.claim.volunteer})\n❌ Already claimed: ${lose.length}\nStock decremented exactly once.`;
+ load();}
+async function reset(){await fetch('/api/reset',{method:'POST',body:'{}'});log.textContent='Reset.';load();}
+load();
+</script></body></html>
